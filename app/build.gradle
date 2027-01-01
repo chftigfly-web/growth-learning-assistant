@@ -3,6 +3,13 @@ plugins { id 'com.android.application' }
 android {
     namespace 'com.chftigfly.growthlearning'
     compileSdk 35
+
+    // AGP 8+ does not generate BuildConfig unless explicitly enabled.
+    // MainActivity uses BuildConfig.DEBUG for WebView debugging.
+    buildFeatures {
+        buildConfig true
+    }
+
     defaultConfig {
         applicationId 'com.chftigfly.growthlearning'
         minSdk 23
