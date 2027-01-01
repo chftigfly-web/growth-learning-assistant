@@ -1,5 +1,7 @@
 plugins { id 'com.android.application' }
 
+import groovy.json.JsonSlurper
+
 android {
     namespace 'com.chftigfly.growthlearning'
     compileSdk 35
@@ -12,16 +14,35 @@ android {
         versionCode 3
         versionName '2.0'
 
-        def firebaseApiKey = providers.gradleProperty('FIREBASE_API_KEY').getOrElse('')
-        def firebaseAppId = providers.gradleProperty('FIREBASE_APP_ID').getOrElse('')
-        def firebaseProjectId = providers.gradleProperty('FIREBASE_PROJECT_ID').getOrElse('')
-        def firebaseStorageBucket = providers.gradleProperty('FIREBASE_STORAGE_BUCKET').getOrElse('')
-        def firebaseSenderId = providers.gradleProperty('FIREBASE_MESSAGING_SENDER_ID').getOrElse('')
-        buildConfigField 'String', 'FIREBASE_API_KEY', '"' + firebaseApiKey + '"'
-        buildConfigField 'String', 'FIREBASE_APP_ID', '"' + firebaseAppId + '"'
-        buildConfigField 'String', 'FIREBASE_PROJECT_ID', '"' + firebaseProjectId + '"'
-        buildConfigField 'String', 'FIREBASE_STORAGE_BUCKET', '"' + firebaseStorageBucket + '"'
-        buildConfigField 'String', 'FIREBASE_MESSAGING_SENDER_ID', '"' + firebaseSenderId + '"'
+        // Prefer the Firebase Android config checked into app/; allow CI/local
+        // Gradle properties to override individual values without committing them.
+        def firebaseConfig = [:]
+        def firebaseConfigFile = file('google-services.json')
+        if (firebaseConfigFile.exists()) {
+            def parsed = new JsonSlurper().parse(firebaseConfigFile)
+            def matchingClient = parsed.client.find {
+                it.client_info.android_client_info.package_name == applicationId
+            }
+            if (matchingClient == null) {
+                throw new GradleException("google-services.json has no client for " + applicationId)
+            }
+            firebaseConfig.apiKey = matchingClient.api_key[0].current_key
+            firebaseConfig.appId = matchingClient.client_info.mobilesdk_app_id
+            firebaseConfig.projectId = parsed.project_info.project_id
+            firebaseConfig.storageBucket = parsed.project_info.storage_bucket ?: ''
+            firebaseConfig.senderId = parsed.project_info.project_number
+        }
+
+        def firebaseApiKey = providers.gradleProperty('FIREBASE_API_KEY').getOrElse(firebaseConfig.apiKey ?: '')
+        def firebaseAppId = providers.gradleProperty('FIREBASE_APP_ID').getOrElse(firebaseConfig.appId ?: '')
+        def firebaseProjectId = providers.gradleProperty('FIREBASE_PROJECT_ID').getOrElse(firebaseConfig.projectId ?: '')
+        def firebaseStorageBucket = providers.gradleProperty('FIREBASE_STORAGE_BUCKET').getOrElse(firebaseConfig.storageBucket ?: '')
+        def firebaseSenderId = providers.gradleProperty('FIREBASE_MESSAGING_SENDER_ID').getOrElse(firebaseConfig.senderId ?: '')
+        buildConfigField 'String', 'FIREBASE_API_KEY', '"' + firebaseApiKey.replace('\\\\', '\\\\\\\\').replace('"', '\\\"') + '"'
+        buildConfigField 'String', 'FIREBASE_APP_ID', '"' + firebaseAppId.replace('\\\\', '\\\\\\\\').replace('"', '\\\"') + '"'
+        buildConfigField 'String', 'FIREBASE_PROJECT_ID', '"' + firebaseProjectId.replace('\\\\', '\\\\\\\\').replace('"', '\\\"') + '"'
+        buildConfigField 'String', 'FIREBASE_STORAGE_BUCKET', '"' + firebaseStorageBucket.replace('\\\\', '\\\\\\\\').replace('"', '\\\"') + '"'
+        buildConfigField 'String', 'FIREBASE_MESSAGING_SENDER_ID', '"' + firebaseSenderId.replace('\\\\', '\\\\\\\\').replace('"', '\\\"') + '"'
     }
 }
 
