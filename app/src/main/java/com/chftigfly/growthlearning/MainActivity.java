@@ -49,6 +49,12 @@ public class MainActivity extends ComponentActivity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if (FirebaseBackend.initialize(this)
+                && com.google.firebase.auth.FirebaseAuth.getInstance().getCurrentUser() == null) {
+            startActivity(new Intent(this, AccountActivity.class));
+            finish();
+            return;
+        }
         webView = new WebView(this);
         setContentView(webView);
         WebSettings settings = webView.getSettings();
