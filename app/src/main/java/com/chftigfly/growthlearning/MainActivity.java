@@ -32,6 +32,8 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -50,6 +52,7 @@ public class MainActivity extends ComponentActivity {
     private MediaRecorder mediaRecorder;
     private File activeAudioFile;
     private boolean recording = false;
+    private final Set<String> syncingIds = new HashSet<>();
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -243,9 +246,10 @@ public class MainActivity extends ComponentActivity {
             if (activeAudioFile != null && activeAudioFile.exists() && activeAudioFile.length() > 0) {
                 String id = UUID.randomUUID().toString();
                 String body = "本地录音文件：" + activeAudioFile.getName();
-                localStore.save(id, "语音录音", body, System.currentTimeMillis());
+                localStore.save(id, "语音录音", body, System.currentTimeMillis(), activeAudioFile.getAbsolutePath());
                 refreshHistory();
-                updateStatus("录音已保存在手机：" + activeAudioFile.getName());
+                updateStatus("录音已保存在手机，正在尝试同步云端：" + activeAudioFile.getName());
+                syncPendingRecords();
             }
         } catch (Exception e) { updateStatus("录音未能保存，请重新录制。"); }
         finally { releaseRecorder(); rebuildRecordingButtonLabel(); }
@@ -297,24 +301,11 @@ public class MainActivity extends ComponentActivity {
                 bitmap.compress(Bitmap.CompressFormat.JPEG, 88, out);
             }
             String id = UUID.randomUUID().toString();
-            localStore.save(id, "学习照片", "本地照片：" + photo.getName(), System.currentTimeMillis());
+            localStore.save(id, "学习照片", "本地照片：" + photo.getName(),
+                    System.currentTimeMillis(), photo.getAbsolutePath());
             refreshHistory();
-            updateStatus("照片已保存在手机。");
-            if (cloud != null && FirebaseAuth.getInstance().getCurrentUser() != null) {
-                cloud.uploadPhoto(Uri.fromFile(photo), new CloudRecordRepository.PhotoCallback() {
-                    @Override public void onUploaded(String url) {
-                        Map<String,Object> values = new HashMap<>();
-                        values.put("title", "学习照片");
-                        values.put("body", "云端照片：" + url);
-                        values.put("createdAt", System.currentTimeMillis());
-                        cloud.saveRecord(id, values, new CloudRecordRepository.Completion() {
-                            @Override public void onSuccess() { localStore.markSynced(id); refreshHistory(); }
-                            @Override public void onError(Exception e) { updateStatus("照片已本地保存，云端记录待同步。"); }
-                        });
-                    }
-                    @Override public void onError(Exception e) { updateStatus("照片已本地保存，上传失败，联网后可重试。"); }
-                });
-            }
+            updateStatus("照片已保存在手机，正在尝试同步云端。");
+            syncPendingRecords();
         } catch (Exception e) { updateStatus("保存照片失败：" + e.getMessage()); }
     }
 
@@ -335,24 +326,67 @@ public class MainActivity extends ComponentActivity {
             updateStatus("学习记录已保存在本机；登录并配置云端后可同步。");
             return;
         }
-        for (LocalRecordStore.Record record : localStore.pending()) {
+        for (LocalRecordStore.Record record : localStore.pending()) syncRecord(record);
+    }
+
+    private void syncRecord(LocalRecordStore.Record record) {
+        if (syncingIds.contains(record.id)) return;
+        if (record.mediaPath == null || record.mediaPath.isEmpty()) {
             syncOne(record.id, record.title, record.body, record.createdAt);
+            return;
         }
+        File media = new File(record.mediaPath);
+        if (!media.exists()) {
+            updateStatus("本地媒体文件不存在，无法同步：" + media.getName());
+            return;
+        }
+        syncingIds.add(record.id);
+        CloudRecordRepository.PhotoCallback callback = new CloudRecordRepository.PhotoCallback() {
+            @Override public void onUploaded(String url) {
+                Map<String,Object> values = new HashMap<>();
+                values.put("title", record.title);
+                values.put("body", record.body);
+                values.put("createdAt", record.createdAt);
+                values.put("mediaUrl", url);
+                values.put("mediaType", record.title.equals("学习照片") ? "image" : "audio");
+                cloud.saveRecord(record.id, values, new CloudRecordRepository.Completion() {
+                    @Override public void onSuccess() {
+                        syncingIds.remove(record.id);
+                        localStore.markSynced(record.id);
+                        refreshHistory();
+                        updateStatus("媒体和学习记录已同步到云端。");
+                    }
+                    @Override public void onError(Exception error) {
+                        syncingIds.remove(record.id);
+                        updateStatus("媒体已上传，记录同步失败；再次点击同步可重试。");
+                    }
+                });
+            }
+            @Override public void onError(Exception error) {
+                syncingIds.remove(record.id);
+                updateStatus("媒体已保存在本机，云端上传失败：" + error.getMessage());
+            }
+        };
+        if (record.title.equals("学习照片")) cloud.uploadPhoto(Uri.fromFile(media), callback);
+        else cloud.uploadAudio(Uri.fromFile(media), callback);
     }
 
     private void syncOne(String id, String title, String body, long createdAt) {
-        if (cloud == null || FirebaseAuth.getInstance().getCurrentUser() == null) return;
+        if (cloud == null || FirebaseAuth.getInstance().getCurrentUser() == null || syncingIds.contains(id)) return;
+        syncingIds.add(id);
         Map<String,Object> values = new HashMap<>();
         values.put("title", title);
         values.put("body", body);
         values.put("createdAt", createdAt);
         cloud.saveRecord(id, values, new CloudRecordRepository.Completion() {
             @Override public void onSuccess() {
+                syncingIds.remove(id);
                 localStore.markSynced(id);
                 refreshHistory();
                 updateStatus("云端同步成功。");
             }
             @Override public void onError(Exception error) {
+                syncingIds.remove(id);
                 updateStatus("本机保存成功，云端同步暂不可用：" + error.getMessage());
             }
         });
