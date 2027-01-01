@@ -66,6 +66,7 @@ public class MainActivity extends ComponentActivity {
         if (FirebaseBackend.isConfigured()) cloud = new CloudRecordRepository();
         buildNativeScreen();
         refreshHistory();
+        restoreCloudRecords();
         syncPendingRecords();
     }
 
@@ -319,6 +320,35 @@ public class MainActivity extends ComponentActivity {
         refreshHistory();
         updateStatus("已保存到本机。正在尝试同步云端…");
         syncOne(id, "学习笔记", body, now);
+    }
+
+    private void restoreCloudRecords() {
+        if (cloud == null || FirebaseAuth.getInstance().getCurrentUser() == null) return;
+        cloud.loadRecords(new CloudRecordRepository.RecordsCallback() {
+            @Override public void onLoaded(java.util.List<Map<String, Object>> records) {
+                for (Map<String, Object> item : records) {
+                    Object idValue = item.get("recordId");
+                    Object titleValue = item.get("title");
+                    Object bodyValue = item.get("body");
+                    if (idValue == null || titleValue == null) continue;
+                    String id = String.valueOf(idValue);
+                    String title = String.valueOf(titleValue);
+                    String body = bodyValue == null ? "" : String.valueOf(bodyValue);
+                    Object mediaUrl = item.get("mediaUrl");
+                    if (mediaUrl != null) body += "\\n云端附件：" + mediaUrl;
+                    Object created = item.get("createdAt");
+                    long createdAt = created instanceof Number
+                            ? ((Number) created).longValue() : System.currentTimeMillis();
+                    localStore.save(id, title, body, createdAt);
+                    localStore.markSynced(id);
+                }
+                refreshHistory();
+                updateStatus("已从云端恢复 " + records.size() + " 条学习记录。");
+            }
+            @Override public void onError(Exception error) {
+                updateStatus("暂时无法读取云端历史记录，本机记录仍可使用。");
+            }
+        });
     }
 
     private void syncPendingRecords() {
