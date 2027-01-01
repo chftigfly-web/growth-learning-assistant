@@ -17,7 +17,14 @@ the Android client configuration is stored at `app/google-services.json`. It con
    Firebase and its current billing plan.
 6. Create a Cloud Firestore database in production/locked mode.
 7. Create a Cloud Storage bucket.
-8. Publish the repository's `firestore.rules` and `storage.rules` in the Firebase Console.
+8. Create the Firestore database and enable the Storage bucket in the Firebase Console.
+9. Publish the repository's `firestore.rules` and `storage.rules`. This repository now includes `firebase.json` and `.firebaserc`; from a trusted computer with Node.js installed, run:
+   ```sh
+   npm install -g firebase-tools
+   firebase login
+   firebase deploy --only firestore:rules,storage
+   ```
+   Review the target project before deploying rules.
 
 ## 2. Android Firebase configuration
 
