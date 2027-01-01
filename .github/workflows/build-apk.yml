@@ -10,12 +10,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Restore V1.4 HTML from transfer chunks
-        run: |
-          mkdir -p app/src/main/assets
-          cat transfer/app.gz.b64.* | base64 --decode | gzip --decompress > app/src/main/assets/index.html
-          test -s app/src/main/assets/index.html
-          echo "Restored $(wc -c < app/src/main/assets/index.html) bytes of HTML"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
