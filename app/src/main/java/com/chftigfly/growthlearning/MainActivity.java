@@ -27,6 +27,8 @@ public class MainActivity extends ComponentActivity {
     private WebView webView;
     private PermissionRequest pendingRequest;
     private SpeechRecognizer speechRecognizer;
+    private android.webkit.ValueCallback<android.net.Uri[]> filePathCallback;
+    private static final int FILE_CHOOSER = 52;
     private boolean speechActive = false;
     private static final int AUDIO_PERMISSION = 41;
     private static final int NOTIFICATION_PERMISSION = 43;
@@ -41,7 +43,7 @@ public class MainActivity extends ComponentActivity {
         "window.scheduleNativeReviews=function(){try{(reviews||[]).forEach(function(v){if(v.done)AndroidBridge.cancelReview(v.id);else AndroidBridge.scheduleReview(v.id,v.date,subjectName(v.subject)+'复习提醒','今天记得复习：'+v.topic);});}catch(e){}};" +
         "if(typeof window.persist==='function'&&!window.__glaPersistWrapped){var oldPersist=window.persist;window.persist=function(){oldPersist();scheduleNativeReviews();};window.__glaPersistWrapped=true;}" +
         "function compress(file){return new Promise(function(resolve,reject){var r=new FileReader();r.onload=function(){var im=new Image();im.onload=function(){var sc=Math.min(1,1280/Math.max(im.width,im.height));var c=document.createElement('canvas');c.width=Math.max(1,Math.round(im.width*sc));c.height=Math.max(1,Math.round(im.height*sc));c.getContext('2d',{alpha:false}).drawImage(im,0,0,c.width,c.height);resolve(c.toDataURL('image/jpeg',0.72));};im.onerror=reject;im.src=r.result;};r.onerror=reject;r.readAsDataURL(file);});}" +
-        "[['photo','photoPreview'],['hwPhoto','hwPreview']].forEach(function(pair){var el=document.getElementById(pair[0]);if(!el)return;el.addEventListener('change',function(ev){ev.stopImmediatePropagation();var f=el.files&&el.files[0];if(!f)return;compress(f).then(function(data){var im=document.getElementById(pair[1]);im.src=data;im.style.display='block';if(window.toast)toast('照片已压缩，可保存');}).catch(function(){if(window.toast)toast('图片处理失败，请重新选择');});},true);});" +
+        "[['photo','photoPreview'],['hwPhoto','hwPreview']].forEach(function(pair){var el=document.getElementById(pair[0]);if(!el)return;el.addEventListener('change',function(ev){if(el.__glaCompressed){el.__glaCompressed=false;return;}ev.stopImmediatePropagation();var f=el.files&&el.files[0];if(!f)return;compress(f).then(function(data){var im=document.getElementById(pair[1]);im.src=data;im.style.display='block';return fetch(data).then(function(x){return x.blob();}).then(function(blob){var file=new File([blob],(f.name||'photo').replace(/\\.[^.]+$/,'')+'.jpg',{type:'image/jpeg'});var dt=new DataTransfer();dt.items.add(file);el.files=dt.files;el.__glaCompressed=true;el.dispatchEvent(new Event('change',{bubbles:true}));if(window.toast)toast('照片已压缩并交给保存流程');});}).catch(function(){if(window.toast)toast('图片处理失败，请重新选择');});},true);});" +
         "scheduleNativeReviews();" +
         "}catch(e){}})();";
 
@@ -65,7 +67,22 @@ public class MainActivity extends ComponentActivity {
                 view.evaluateJavascript(INJECT_FIXES, null);
             }
         });
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);
         webView.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onShowFileChooser(WebView view, android.webkit.ValueCallback<android.net.Uri[]> callback, FileChooserParams params) {
+                if (filePathCallback != null) filePathCallback.onReceiveValue(null);
+                filePathCallback = callback;
+                Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
+                pick.addCategory(Intent.CATEGORY_OPENABLE);
+                pick.setType("image/*");
+                try {
+                    startActivityForResult(Intent.createChooser(pick, "选择照片或拍照"), FILE_CHOOSER);
+                    return true;
+                } catch (Exception e) {
+                    filePathCallback = null;
+                    return false;
+                }
+            }
             @Override public void onPermissionRequest(PermissionRequest request) {
                 boolean wantsAudio = false;
                 for (String resource : request.getResources()) if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) wantsAudio = true;
@@ -76,6 +93,10 @@ public class MainActivity extends ComponentActivity {
                     pendingRequest = request;
                     ActivityCompat.requestPermissions(MainActivity.this, new String[]{Manifest.permission.RECORD_AUDIO}, AUDIO_PERMISSION);
                 }
+            }
+            @Override public boolean onConsoleMessage(android.webkit.ConsoleMessage message) {
+                android.util.Log.e("GrowthLearningWeb", message.message() + " (" + message.sourceId() + ":" + message.lineNumber() + ")");
+                return true;
             }
         });
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -157,6 +178,15 @@ public class MainActivity extends ComponentActivity {
             AlarmManager am = (AlarmManager)getSystemService(Context.ALARM_SERVICE); if (am != null) am.cancel(pi); pi.cancel();
         }
     }
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == FILE_CHOOSER && filePathCallback != null) {
+            android.net.Uri[] results = null;
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) results = new android.net.Uri[]{data.getData()};
+            filePathCallback.onReceiveValue(results);
+            filePathCallback = null;
+        }
+    }
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == AUDIO_PERMISSION && pendingRequest != null) {
@@ -165,6 +195,6 @@ public class MainActivity extends ComponentActivity {
         }
         if (requestCode == NOTIFICATION_PERMISSION && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) js("if(window.scheduleNativeReviews)scheduleNativeReviews()");
     }
-    @Override public void onDestroy() { stopNativeSpeech(); if (webView != null) { webView.destroy(); webView = null; } super.onDestroy(); }
+    @Override public void onDestroy() { stopNativeSpeech(); if (filePathCallback != null) { filePathCallback.onReceiveValue(null); filePathCallback = null; } if (webView != null) { webView.destroy(); webView = null; } super.onDestroy(); }
     @Override public void onBackPressed() { if (webView != null && webView.canGoBack()) webView.goBack(); else super.onBackPressed(); }
 }
