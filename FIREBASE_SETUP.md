@@ -2,7 +2,7 @@
 
 The Android source now contains Firebase phone-authentication, Firestore record storage,
 and photo-upload foundations. A Firebase project is owned and configured by the app owner;
-this repository does not contain project credentials.
+the Android client configuration is stored at `app/google-services.json`. It contains client-side identifiers, not an admin/service-account key.
 
 ## 1. Create and configure the Firebase project
 
@@ -19,9 +19,11 @@ this repository does not contain project credentials.
 7. Create a Cloud Storage bucket.
 8. Publish the repository's `firestore.rules` and `storage.rules` in the Firebase Console.
 
-## 2. Supply Android Firebase configuration
+## 2. Android Firebase configuration
 
-From the Firebase Android app configuration, copy these values from `google-services.json`:
+The uploaded Android config has been added as `app/google-services.json`; Gradle reads it automatically and verifies the package name. If you rotate or replace the Firebase Android app, replace that file with the new downloaded config. The Firebase API key is visible in a client app by design; restrict it in Google Cloud Console to this Android package and its signing-certificate SHA fingerprints.
+
+The config maps these fields:
 
 - `api_key[0].current_key` -> `FIREBASE_API_KEY`
 - `client[0].client_info.mobilesdk_app_id` -> `FIREBASE_APP_ID`
@@ -29,12 +31,7 @@ From the Firebase Android app configuration, copy these values from `google-serv
 - `project_info.storage_bucket` -> `FIREBASE_STORAGE_BUCKET`
 - `project_info.project_number` -> `FIREBASE_MESSAGING_SENDER_ID`
 
-For local builds, place the values in the user's untracked `~/.gradle/gradle.properties`
-(or the project-local untracked `gradle.properties`). Do not commit credentials.
-
-For GitHub Actions, add repository Actions secrets with the same five names, then pass
-them to Gradle as `-PFIREBASE_API_KEY=${{ secrets.FIREBASE_API_KEY }}` etc. Do not put
-service-account private keys or admin credentials in the Android app.
+No GitHub Actions secrets are required for the current client configuration. Optional Gradle properties with the same names can override the checked-in values. Never put service-account private keys or admin credentials in the Android app.
 
 ## 3. Phone-auth compatibility notes
 
@@ -55,9 +52,7 @@ admin/service-account key in the APK.
 
 ## 5. Current migration status
 
-This commit adds the cloud SDKs, configuration injection, phone-auth manager, Firestore
-repository, Storage upload helper, and restrictive security rules. The existing app UI
+The Android app currently targets API 24+ because the Firebase Authentication SDK requires it. This commit adds the cloud SDKs, checked-in Android client configuration, phone-auth manager, Firestore repository, Storage upload helper, and restrictive security rules. The existing app UI
 is still the previous WebView shell at this stage. The next migration stage must replace
 that shell with native Java screens and connect login, local offline storage, audio,
-camera, and cloud-sync flows. Cloud features remain disabled until the Firebase project
-values and Firebase Console configuration are supplied.
+camera, and cloud-sync flows. Cloud phone sign-in remains unavailable until Phone Authentication is enabled in the Firebase Console; cloud record/photo operations also require Firestore and Storage to be created and the included rules to be published.
