@@ -68,6 +68,23 @@ public final class CloudRecordRepository {
                 }).addOnFailureListener(callback::onError);
     }
 
+    public void uploadAudio(@NonNull Uri audioUri, @NonNull PhotoCallback callback) {
+        String userId = uid();
+        if (userId == null) { callback.onError(new IllegalStateException("请先登录")); return; }
+        String objectName = UUID.randomUUID().toString() + ".m4a";
+        StorageMetadata metadata = new StorageMetadata.Builder()
+                .setContentType("audio/mp4")
+                .build();
+        storage.getReference().child("users/" + userId + "/audio/" + objectName)
+                .putFile(audioUri, metadata)
+                .continueWithTask(task -> {
+                    if (!task.isSuccessful()) throw task.getException();
+                    return task.getResult().getStorage().getDownloadUrl();
+                })
+                .addOnSuccessListener(uri -> callback.onUploaded(uri.toString()))
+                .addOnFailureListener(callback::onError);
+    }
+
     public void uploadPhoto(@NonNull Uri photoUri, @NonNull PhotoCallback callback) {
         String userId = uid();
         if (userId == null) { callback.onError(new IllegalStateException("请先登录")); return; }
