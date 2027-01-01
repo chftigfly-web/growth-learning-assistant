@@ -7,6 +7,7 @@ import com.google.firebase.firestore.DocumentSnapshot;
 import com.google.firebase.firestore.FieldValue;
 import com.google.firebase.firestore.FirebaseFirestore;
 import com.google.firebase.storage.FirebaseStorage;
+import com.google.firebase.storage.StorageMetadata;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -71,8 +72,11 @@ public final class CloudRecordRepository {
         String userId = uid();
         if (userId == null) { callback.onError(new IllegalStateException("请先登录")); return; }
         String objectName = UUID.randomUUID().toString() + ".jpg";
+        StorageMetadata metadata = new StorageMetadata.Builder()
+                .setContentType("image/jpeg")
+                .build();
         storage.getReference().child("users/" + userId + "/photos/" + objectName)
-                .putFile(photoUri)
+                .putFile(photoUri, metadata)
                 .continueWithTask(task -> {
                     if (!task.isSuccessful()) throw task.getException();
                     return task.getResult().getStorage().getDownloadUrl();
