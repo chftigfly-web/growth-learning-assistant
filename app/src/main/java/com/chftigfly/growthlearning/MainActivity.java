@@ -103,6 +103,10 @@ public class MainActivity extends ComponentActivity {
 
         addButton(root, "语音听记", v -> startSpeech(false));
         addButton(root, "开始跟练（朗读练习）", v -> startSpeech(true));
+        addButton(root, "停止语音听记 / 跟练", v -> {
+            stopSpeech();
+            updateStatus("语音识别已停止。");
+        });
         addButton(root, recording ? "停止录音" : "开始录音", v -> toggleRecording());
         addButton(root, "拍照 / 选择相机", v -> openCamera());
         addButton(root, "保存学习记录", v -> saveNote());
@@ -188,6 +192,7 @@ public class MainActivity extends ComponentActivity {
                 @Override public void onPartialResults(Bundle partialResults) {}
                 @Override public void onEvent(int eventType, Bundle params) {}
             });
+            updateStatus(practice ? "跟练模式：请朗读“今天我学到了新知识”。" : "语音听记已启动，请开始说话。");
             launchSpeech();
         } catch (Exception e) { updateStatus("启动语音识别失败：" + e.getMessage()); stopSpeech(); }
     }
