@@ -1,206 +1,390 @@
 package com.chftigfly.growthlearning;
 
 import android.Manifest;
-import android.app.AlarmManager;
-import android.app.PendingIntent;
-import android.content.Context;
+import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.media.MediaRecorder;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
-import android.webkit.JavascriptInterface;
-import android.webkit.PermissionRequest;
-import android.webkit.WebChromeClient;
-import android.webkit.WebSettings;
-import android.webkit.WebView;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
 import androidx.activity.ComponentActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
-import androidx.webkit.WebViewAssetLoader;
-import org.json.JSONObject;
-import java.util.Calendar;
+import com.google.firebase.auth.FirebaseAuth;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
 
+/** Native Java home screen. HTML/WebView is no longer used by the main activity. */
 public class MainActivity extends ComponentActivity {
-    private WebView webView;
-    private PermissionRequest pendingRequest;
+    private static final int MIC_PERMISSION = 701;
+    private static final int CAMERA_REQUEST = 702;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private LocalRecordStore localStore;
+    private CloudRecordRepository cloud;
+    private EditText noteInput;
+    private TextView statusView, historyView;
     private SpeechRecognizer speechRecognizer;
-    private android.webkit.ValueCallback<android.net.Uri[]> filePathCallback;
-    private static final int FILE_CHOOSER = 52;
-    private boolean speechActive = false;
-    private static final int AUDIO_PERMISSION = 41;
-    private static final int NOTIFICATION_PERMISSION = 43;
-    private static final String INJECT_FIXES = "(function(){try{" +
-        "window.onNativeSpeechResult=function(t,f){var e=window.__glaSpeechMode==='note'?document.getElementById('noteBody'):document.getElementById('voiceText');if(e&&f)e.value+=(e.value?' ':'')+t;};" +
-        "window.onNativeSpeechError=function(m){var t=document.getElementById('toast');if(t){t.textContent='语音识别：'+m;t.classList.add('show');}};" +
-        "window.startNoteSpeech=function(){window.__glaSpeechMode='note';AndroidBridge.startSpeech('note');};" +
-        "window.stopNoteSpeech=function(){AndroidBridge.stopSpeech();};" +
-        "window.startSpeech=function(){window.__glaSpeechMode='record';AndroidBridge.startSpeech('record');};" +
-        "window.stopSpeech=function(){AndroidBridge.stopSpeech();};" +
-        "window.enableNotifications=function(){var ok=AndroidBridge.requestNotifications();if(window.toast)toast(ok?'已开启系统复习提醒':'请允许系统通知权限后再次点击');if(window.scheduleNativeReviews)scheduleNativeReviews();};" +
-        "window.scheduleNativeReviews=function(){try{(reviews||[]).forEach(function(v){if(v.done)AndroidBridge.cancelReview(v.id);else AndroidBridge.scheduleReview(v.id,v.date,subjectName(v.subject)+'复习提醒','今天记得复习：'+v.topic);});}catch(e){}};" +
-        "if(typeof window.persist==='function'&&!window.__glaPersistWrapped){var oldPersist=window.persist;window.persist=function(){oldPersist();scheduleNativeReviews();};window.__glaPersistWrapped=true;}" +
-        "function compress(file){return new Promise(function(resolve,reject){var r=new FileReader();r.onload=function(){var im=new Image();im.onload=function(){var sc=Math.min(1,1280/Math.max(im.width,im.height));var c=document.createElement('canvas');c.width=Math.max(1,Math.round(im.width*sc));c.height=Math.max(1,Math.round(im.height*sc));c.getContext('2d',{alpha:false}).drawImage(im,0,0,c.width,c.height);resolve(c.toDataURL('image/jpeg',0.72));};im.onerror=reject;im.src=r.result;};r.onerror=reject;r.readAsDataURL(file);});}" +
-        "[['photo','photoPreview'],['hwPhoto','hwPreview']].forEach(function(pair){var el=document.getElementById(pair[0]);if(!el)return;el.addEventListener('change',function(ev){if(el.__glaCompressed){el.__glaCompressed=false;return;}ev.stopImmediatePropagation();var f=el.files&&el.files[0];if(!f)return;compress(f).then(function(data){var im=document.getElementById(pair[1]);im.src=data;im.style.display='block';return fetch(data).then(function(x){return x.blob();}).then(function(blob){var file=new File([blob],(f.name||'photo').replace(/\\.[^.]+$/,'')+'.jpg',{type:'image/jpeg'});var dt=new DataTransfer();dt.items.add(file);el.files=dt.files;el.__glaCompressed=true;el.dispatchEvent(new Event('change',{bubbles:true}));if(window.toast)toast('照片已压缩并交给保存流程');});}).catch(function(){if(window.toast)toast('图片处理失败，请重新选择');});},true);});" +
-        "scheduleNativeReviews();" +
-        "}catch(e){}})();";
+    private boolean practiceMode = false;
+    private MediaRecorder mediaRecorder;
+    private File activeAudioFile;
+    private boolean recording = false;
 
-    @Override public void onCreate(Bundle state) {
+    @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         if (FirebaseBackend.initialize(this)
-                && com.google.firebase.auth.FirebaseAuth.getInstance().getCurrentUser() == null) {
+                && FirebaseAuth.getInstance().getCurrentUser() == null) {
             startActivity(new Intent(this, AccountActivity.class));
             finish();
             return;
         }
-        webView = new WebView(this);
-        setContentView(webView);
-        WebSettings settings = webView.getSettings();
-        settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true);
-        settings.setMediaPlaybackRequiresUserGesture(false);
-        webView.addJavascriptInterface(new NativeBridge(), "AndroidBridge");
-        WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
-            .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this)).build();
-        webView.setWebViewClient(new androidx.webkit.WebViewClientCompat() {
-            @Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view, android.webkit.WebResourceRequest request) {
-                return loader.shouldInterceptRequest(request.getUrl());
-            }
-            @Override public void onPageFinished(WebView view, String url) {
-                super.onPageFinished(view, url);
-                view.evaluateJavascript(INJECT_FIXES, null);
-            }
-        });
-        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);
-        webView.setWebChromeClient(new WebChromeClient() {
-            @Override public boolean onShowFileChooser(WebView view, android.webkit.ValueCallback<android.net.Uri[]> callback, FileChooserParams params) {
-                if (filePathCallback != null) filePathCallback.onReceiveValue(null);
-                filePathCallback = callback;
-                Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
-                pick.addCategory(Intent.CATEGORY_OPENABLE);
-                pick.setType("image/*");
-                try {
-                    startActivityForResult(Intent.createChooser(pick, "选择照片或拍照"), FILE_CHOOSER);
-                    return true;
-                } catch (Exception e) {
-                    filePathCallback = null;
-                    return false;
-                }
-            }
-            @Override public void onPermissionRequest(PermissionRequest request) {
-                boolean wantsAudio = false;
-                for (String resource : request.getResources()) if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) wantsAudio = true;
-                if (!wantsAudio) { request.deny(); return; }
-                if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
-                } else {
-                    pendingRequest = request;
-                    ActivityCompat.requestPermissions(MainActivity.this, new String[]{Manifest.permission.RECORD_AUDIO}, AUDIO_PERMISSION);
-                }
-            }
-            @Override public boolean onConsoleMessage(android.webkit.ConsoleMessage message) {
-                android.util.Log.e("GrowthLearningWeb", message.message() + " (" + message.sourceId() + ":" + message.lineNumber() + ")");
-                return true;
-            }
-        });
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.RECORD_AUDIO}, AUDIO_PERMISSION);
-        }
-        webView.loadUrl("https://appassets.androidplatform.net/assets/index.html");
+        localStore = new LocalRecordStore(this);
+        if (FirebaseBackend.isConfigured()) cloud = new CloudRecordRepository();
+        buildNativeScreen();
+        refreshHistory();
+        syncPendingRecords();
     }
 
-    private void js(String script) { runOnUiThread(() -> { if (webView != null) webView.evaluateJavascript(script, null); }); }
-    private void startNativeSpeech() {
-        runOnUiThread(() -> {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                js("window.onNativeSpeechError('请先允许麦克风权限')"); return;
-            }
-            if (!SpeechRecognizer.isRecognitionAvailable(this)) { js("window.onNativeSpeechError('系统没有可用的语音识别服务')"); return; }
-            stopNativeSpeech(); speechActive = true;
+    private void buildNativeScreen() {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(24), dp(20), dp(24));
+        root.setBackgroundColor(0xFFF5F7FB);
+        scroll.addView(root);
+
+        TextView title = new TextView(this);
+        title.setText("成长学习助手");
+        title.setTextSize(27);
+        title.setTextColor(0xFF18243A);
+        title.setGravity(Gravity.CENTER);
+        root.addView(title, matchWrap());
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText("原生 Java · 本地保存 · 云端同步");
+        subtitle.setTextSize(13);
+        subtitle.setTextColor(0xFF64748B);
+        subtitle.setGravity(Gravity.CENTER);
+        addTop(root, subtitle, 8);
+
+        noteInput = new EditText(this);
+        noteInput.setMinLines(5);
+        noteInput.setGravity(Gravity.TOP);
+        noteInput.setHint("在这里输入学习笔记，或使用语音听记…");
+        noteInput.setTextSize(16);
+        noteInput.setPadding(dp(14), dp(12), dp(14), dp(12));
+        noteInput.setBackgroundColor(0xFFFFFFFF);
+        addTop(root, noteInput, 24);
+
+        addButton(root, "语音听记", v -> startSpeech(false));
+        addButton(root, "开始跟练（朗读练习）", v -> startSpeech(true));
+        addButton(root, recording ? "停止录音" : "开始录音", v -> toggleRecording());
+        addButton(root, "拍照 / 选择相机", v -> openCamera());
+        addButton(root, "保存学习记录", v -> saveNote());
+        addButton(root, "立即同步云端", v -> syncPendingRecords());
+
+        statusView = new TextView(this);
+        statusView.setTextColor(0xFF475569);
+        statusView.setTextSize(13);
+        addTop(root, statusView, 14);
+
+        TextView historyTitle = new TextView(this);
+        historyTitle.setText("最近学习记录");
+        historyTitle.setTextSize(19);
+        historyTitle.setTextColor(0xFF18243A);
+        addTop(root, historyTitle, 24);
+
+        historyView = new TextView(this);
+        historyView.setTextSize(14);
+        historyView.setTextColor(0xFF334155);
+        historyView.setPadding(dp(14), dp(12), dp(14), dp(12));
+        historyView.setBackgroundColor(0xFFFFFFFF);
+        addTop(root, historyView, 8);
+
+        Button accountButton = new Button(this);
+        accountButton.setText("退出账号");
+        addTop(root, accountButton, 20);
+        accountButton.setOnClickListener(v -> {
+            if (FirebaseAuth.getInstance().getCurrentUser() != null) FirebaseAuth.getInstance().signOut();
+            startActivity(new Intent(this, AccountActivity.class));
+            finish();
+        });
+        setContentView(scroll);
+        updateStatus(FirebaseBackend.isConfigured() ? "云端服务已配置，学习记录优先保存在本机。" : "当前为本地模式；配置云端后可同步。");
+    }
+
+    private void addButton(LinearLayout root, String label, View.OnClickListener click) {
+        Button button = new Button(this);
+        button.setText(label);
+        LinearLayout.LayoutParams p = matchWrap();
+        p.topMargin = dp(9);
+        root.addView(button, p);
+        button.setOnClickListener(click);
+    }
+    private void addTop(LinearLayout root, View view, int top) {
+        LinearLayout.LayoutParams p = matchWrap();
+        p.topMargin = dp(top);
+        root.addView(view, p);
+    }
+    private LinearLayout.LayoutParams matchWrap() {
+        return new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+    }
+    private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
+    private void updateStatus(String message) { if (statusView != null) statusView.setText(message); }
+
+    private boolean hasMicPermission() {
+        return ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+    }
+    private void requestMicPermission() {
+        ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.RECORD_AUDIO}, MIC_PERMISSION);
+    }
+
+    private void startSpeech(boolean practice) {
+        practiceMode = practice;
+        if (!hasMicPermission()) { requestMicPermission(); updateStatus("请允许麦克风权限后再次点击。"); return; }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            updateStatus("此手机没有可用的系统语音识别服务。可先使用下方文字输入；华为设备需安装或启用兼容的语音识别服务。");
+            return;
+        }
+        stopSpeech();
+        try {
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
             speechRecognizer.setRecognitionListener(new RecognitionListener() {
-                public void onReadyForSpeech(Bundle p) {}
-                public void onBeginningOfSpeech() {}
-                public void onRmsChanged(float r) {}
-                public void onBufferReceived(byte[] b) {}
-                public void onEndOfSpeech() {}
-                public void onError(int error) { if (speechActive) { js("window.onNativeSpeechError('识别暂时中断，请重新点击开始')"); stopNativeSpeech(); } }
-                public void onResults(Bundle results) { deliver(results, true); restartSpeech(); }
-                public void onPartialResults(Bundle results) { deliver(results, false); }
-                public void onEvent(int type, Bundle params) {}
-                private void deliver(Bundle b, boolean fin) {
-                    if (b == null) return;
-                    java.util.ArrayList<String> list = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    if (list != null && !list.isEmpty()) { String q = JSONObject.quote(list.get(0)); js("window.onNativeSpeechResult(" + q + "," + fin + ")"); }
+                @Override public void onReadyForSpeech(Bundle params) { updateStatus(practiceMode ? "跟练中：请朗读屏幕提示内容。" : "正在听写…"); }
+                @Override public void onBeginningOfSpeech() {}
+                @Override public void onRmsChanged(float rmsdB) {}
+                @Override public void onBufferReceived(byte[] buffer) {}
+                @Override public void onEndOfSpeech() {}
+                @Override public void onError(int error) {
+                    if (practiceMode) handler.postDelayed(() -> launchSpeech(), 500);
+                    else updateStatus("语音识别结束或中断，请重新点击语音听记。");
                 }
+                @Override public void onResults(Bundle results) { appendSpeech(results); if (practiceMode) handler.postDelayed(() -> launchSpeech(), 450); else updateStatus("听记完成。"); }
+                @Override public void onPartialResults(Bundle partialResults) {}
+                @Override public void onEvent(int eventType, Bundle params) {}
             });
-            launchRecognizer();
-        });
+            launchSpeech();
+        } catch (Exception e) { updateStatus("启动语音识别失败：" + e.getMessage()); stopSpeech(); }
     }
-    private void launchRecognizer() {
-        if (!speechActive || speechRecognizer == null) return;
+
+    private void launchSpeech() {
+        if (speechRecognizer == null) return;
         Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN");
-        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "zh-CN");
         intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
         intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
-        try { speechRecognizer.startListening(intent); } catch (Exception e) { js("window.onNativeSpeechError('无法启动语音识别')"); stopNativeSpeech(); }
-    }
-    private void restartSpeech() { if (speechActive && webView != null) webView.postDelayed(this::launchRecognizer, 350); }
-    private void stopNativeSpeech() {
-        speechActive = false;
-        if (speechRecognizer != null) { try { speechRecognizer.cancel(); speechRecognizer.destroy(); } catch (Exception ignored) {} speechRecognizer = null; }
+        try { speechRecognizer.startListening(intent); } catch (Exception e) { updateStatus("无法启动系统语音识别。"); }
     }
 
-    private class NativeBridge {
-        @JavascriptInterface public void startSpeech(String mode) { startNativeSpeech(); }
-        @JavascriptInterface public void stopSpeech() { runOnUiThread(() -> stopNativeSpeech()); }
-        @JavascriptInterface public boolean requestNotifications() {
-            if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                runOnUiThread(() -> ActivityCompat.requestPermissions(MainActivity.this, new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATION_PERMISSION)); return false;
-            }
-            return true;
-        }
-        @JavascriptInterface public void scheduleReview(String id, String date, String title, String body) {
-            try {
-                String[] parts = date.split("-");
-                Calendar c = Calendar.getInstance();
-                c.set(Calendar.YEAR, Integer.parseInt(parts[0])); c.set(Calendar.MONTH, Integer.parseInt(parts[1])-1); c.set(Calendar.DAY_OF_MONTH, Integer.parseInt(parts[2]));
-                c.set(Calendar.HOUR_OF_DAY, 9); c.set(Calendar.MINUTE, 0); c.set(Calendar.SECOND, 0);
-                if (c.getTimeInMillis() <= System.currentTimeMillis()) return;
-                Intent i = new Intent(MainActivity.this, ReminderReceiver.class);
-                i.setAction("com.chftigfly.growthlearning.REMINDER"); i.putExtra("title", title); i.putExtra("body", body); i.putExtra("id", id);
-                PendingIntent pi = PendingIntent.getBroadcast(MainActivity.this, id.hashCode(), i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-                AlarmManager am = (AlarmManager)getSystemService(Context.ALARM_SERVICE);
-                if (am != null) am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, c.getTimeInMillis(), pi);
-            } catch (Exception ignored) {}
-        }
-        @JavascriptInterface public void cancelReview(String id) {
-            Intent i = new Intent(MainActivity.this, ReminderReceiver.class); i.setAction("com.chftigfly.growthlearning.REMINDER");
-            PendingIntent pi = PendingIntent.getBroadcast(MainActivity.this, id.hashCode(), i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-            AlarmManager am = (AlarmManager)getSystemService(Context.ALARM_SERVICE); if (am != null) am.cancel(pi); pi.cancel();
+    private void appendSpeech(Bundle results) {
+        ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+        if (matches == null || matches.isEmpty()) return;
+        String existing = noteInput.getText().toString();
+        noteInput.setText(existing.isEmpty() ? matches.get(0) : existing + "\n" + matches.get(0));
+        noteInput.setSelection(noteInput.getText().length());
+    }
+    private void stopSpeech() {
+        practiceMode = false;
+        if (speechRecognizer != null) {
+            try { speechRecognizer.cancel(); speechRecognizer.destroy(); } catch (Exception ignored) {}
+            speechRecognizer = null;
         }
     }
+
+    private void toggleRecording() {
+        if (recording) { stopRecording(); return; }
+        if (!hasMicPermission()) { requestMicPermission(); updateStatus("请允许麦克风权限后开始录音。"); return; }
+        try {
+            File dir = new File(getFilesDir(), "audio");
+            if (!dir.exists()) dir.mkdirs();
+            activeAudioFile = new File(dir, "recording-" + System.currentTimeMillis() + ".m4a");
+            mediaRecorder = Build.VERSION.SDK_INT >= 31 ? new MediaRecorder(this) : new MediaRecorder();
+            mediaRecorder.setAudioSource(MediaRecorder.AudioSource.MIC);
+            mediaRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+            mediaRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+            mediaRecorder.setOutputFile(activeAudioFile.getAbsolutePath());
+            mediaRecorder.prepare();
+            mediaRecorder.start();
+            recording = true;
+            updateStatus("正在录音… 再点击“停止录音”结束。");
+            rebuildRecordingButtonLabel();
+        } catch (Exception e) {
+            releaseRecorder();
+            updateStatus("录音启动失败：" + e.getMessage());
+        }
+    }
+
+    private void stopRecording() {
+        try {
+            if (mediaRecorder != null) mediaRecorder.stop();
+            recording = false;
+            if (activeAudioFile != null && activeAudioFile.exists() && activeAudioFile.length() > 0) {
+                String id = UUID.randomUUID().toString();
+                String body = "本地录音文件：" + activeAudioFile.getName();
+                localStore.save(id, "语音录音", body, System.currentTimeMillis());
+                refreshHistory();
+                updateStatus("录音已保存在手机：" + activeAudioFile.getName());
+            }
+        } catch (Exception e) { updateStatus("录音未能保存，请重新录制。"); }
+        finally { releaseRecorder(); rebuildRecordingButtonLabel(); }
+    }
+
+    private void releaseRecorder() {
+        if (mediaRecorder != null) { try { mediaRecorder.reset(); mediaRecorder.release(); } catch (Exception ignored) {} mediaRecorder = null; }
+        recording = false;
+    }
+    private void rebuildRecordingButtonLabel() {
+        // Keep the native screen simple: refresh the action labels in-place.
+        if (getWindow().getDecorView() instanceof android.view.ViewGroup) {
+            android.view.ViewGroup root = (android.view.ViewGroup) getWindow().getDecorView();
+            updateRecordingLabel(root);
+        }
+    }
+    private void updateRecordingLabel(android.view.View view) {
+        if (view instanceof Button) {
+            Button b = (Button) view;
+            if ("开始录音".contentEquals(b.getText()) || "停止录音".contentEquals(b.getText())) b.setText(recording ? "停止录音" : "开始录音");
+        } else if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) view;
+            for (int i=0;i<group.getChildCount();i++) updateRecordingLabel(group.getChildAt(i));
+        }
+    }
+
+    private void openCamera() {
+        Intent intent = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE);
+        if (intent.resolveActivity(getPackageManager()) == null) {
+            updateStatus("未找到可用相机应用。"); return;
+        }
+        startActivityForResult(intent, CAMERA_REQUEST);
+    }
+
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == FILE_CHOOSER && filePathCallback != null) {
-            android.net.Uri[] results = null;
-            if (resultCode == RESULT_OK && data != null && data.getData() != null) results = new android.net.Uri[]{data.getData()};
-            filePathCallback.onReceiveValue(results);
-            filePathCallback = null;
+        if (requestCode == CAMERA_REQUEST && resultCode == Activity.RESULT_OK && data != null) {
+            Object extra = data.getExtras() == null ? null : data.getExtras().get("data");
+            if (extra instanceof Bitmap) savePhoto((Bitmap) extra);
         }
     }
+
+    private void savePhoto(Bitmap bitmap) {
+        try {
+            File dir = new File(getFilesDir(), "photos");
+            if (!dir.exists()) dir.mkdirs();
+            File photo = new File(dir, "photo-" + System.currentTimeMillis() + ".jpg");
+            try (FileOutputStream out = new FileOutputStream(photo)) {
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 88, out);
+            }
+            String id = UUID.randomUUID().toString();
+            localStore.save(id, "学习照片", "本地照片：" + photo.getName(), System.currentTimeMillis());
+            refreshHistory();
+            updateStatus("照片已保存在手机。");
+            if (cloud != null && FirebaseAuth.getInstance().getCurrentUser() != null) {
+                cloud.uploadPhoto(Uri.fromFile(photo), new CloudRecordRepository.PhotoCallback() {
+                    @Override public void onUploaded(String url) {
+                        Map<String,Object> values = new HashMap<>();
+                        values.put("title", "学习照片");
+                        values.put("body", "云端照片：" + url);
+                        values.put("createdAt", System.currentTimeMillis());
+                        cloud.saveRecord(id, values, new CloudRecordRepository.Completion() {
+                            @Override public void onSuccess() { localStore.markSynced(id); refreshHistory(); }
+                            @Override public void onError(Exception e) { updateStatus("照片已本地保存，云端记录待同步。"); }
+                        });
+                    }
+                    @Override public void onError(Exception e) { updateStatus("照片已本地保存，上传失败，联网后可重试。"); }
+                });
+            }
+        } catch (Exception e) { updateStatus("保存照片失败：" + e.getMessage()); }
+    }
+
+    private void saveNote() {
+        String body = noteInput.getText().toString().trim();
+        if (body.isEmpty()) { updateStatus("请先输入或听写学习内容。"); return; }
+        String id = UUID.randomUUID().toString();
+        long now = System.currentTimeMillis();
+        localStore.save(id, "学习笔记", body, now);
+        noteInput.setText("");
+        refreshHistory();
+        updateStatus("已保存到本机。正在尝试同步云端…");
+        syncOne(id, "学习笔记", body, now);
+    }
+
+    private void syncPendingRecords() {
+        if (cloud == null || FirebaseAuth.getInstance().getCurrentUser() == null) {
+            updateStatus("学习记录已保存在本机；登录并配置云端后可同步。");
+            return;
+        }
+        for (LocalRecordStore.Record record : localStore.pending()) {
+            syncOne(record.id, record.title, record.body, record.createdAt);
+        }
+    }
+
+    private void syncOne(String id, String title, String body, long createdAt) {
+        if (cloud == null || FirebaseAuth.getInstance().getCurrentUser() == null) return;
+        Map<String,Object> values = new HashMap<>();
+        values.put("title", title);
+        values.put("body", body);
+        values.put("createdAt", createdAt);
+        cloud.saveRecord(id, values, new CloudRecordRepository.Completion() {
+            @Override public void onSuccess() {
+                localStore.markSynced(id);
+                refreshHistory();
+                updateStatus("云端同步成功。");
+            }
+            @Override public void onError(Exception error) {
+                updateStatus("本机保存成功，云端同步暂不可用：" + error.getMessage());
+            }
+        });
+    }
+
+    private void refreshHistory() {
+        if (historyView == null || localStore == null) return;
+        StringBuilder text = new StringBuilder();
+        SimpleDateFormat fmt = new SimpleDateFormat("MM-dd HH:mm", Locale.getDefault());
+        for (LocalRecordStore.Record row : localStore.all()) {
+            text.append(row.synced ? "☁ " : "● ")
+                .append(fmt.format(new Date(row.createdAt))).append("  ")
+                .append(row.title).append("\n")
+                .append(row.body).append("\n\n");
+        }
+        if (text.length() == 0) text.append("还没有学习记录。");
+        historyView.setText(text.toString());
+    }
+
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == AUDIO_PERMISSION && pendingRequest != null) {
-            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) pendingRequest.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE}); else pendingRequest.deny();
-            pendingRequest = null;
+        if (requestCode == MIC_PERMISSION) {
+            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            updateStatus(granted ? "麦克风权限已开启，请再次点击所需功能。" : "麦克风权限未开启。请到系统设置中允许麦克风权限。");
         }
-        if (requestCode == NOTIFICATION_PERMISSION && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) js("if(window.scheduleNativeReviews)scheduleNativeReviews()");
     }
-    @Override public void onDestroy() { stopNativeSpeech(); if (filePathCallback != null) { filePathCallback.onReceiveValue(null); filePathCallback = null; } if (webView != null) { webView.destroy(); webView = null; } super.onDestroy(); }
-    @Override public void onBackPressed() { if (webView != null && webView.canGoBack()) webView.goBack(); else super.onBackPressed(); }
+
+    @Override protected void onDestroy() {
+        stopSpeech();
+        if (recording) { try { if (mediaRecorder != null) mediaRecorder.stop(); } catch (Exception ignored) {} }
+        releaseRecorder();
+        if (localStore != null) localStore.close();
+        super.onDestroy();
+    }
 }
