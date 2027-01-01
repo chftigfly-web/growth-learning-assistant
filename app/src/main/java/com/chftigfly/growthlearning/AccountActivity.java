@@ -114,6 +114,7 @@ public class AccountActivity extends ComponentActivity {
                     getSharedPreferences("account", MODE_PRIVATE).edit()
                             .putString("last_phone", number).apply();
                     setResult(RESULT_OK);
+                    startActivity(new android.content.Intent(AccountActivity.this, MainActivity.class));
                     finish();
                 });
             }
