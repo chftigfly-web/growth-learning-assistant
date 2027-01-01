@@ -8,9 +8,7 @@ the Android client configuration is stored at `app/google-services.json`. It con
 
 1. Create a project in the Firebase Console: https://console.firebase.google.com/
 2. Add an Android app with package name `com.chftigfly.growthlearning`.
-3. Register the SHA-256 certificate fingerprint for the APK signing certificate. For the
-   current GitHub Actions debug build, obtain the debug keystore fingerprint from the
-   build environment; add the release signing fingerprint separately before release.
+3. Register the SHA-1 and SHA-256 certificate fingerprints for the Android app. The GitHub Actions workflow prints the debug signing fingerprints in the step named `Show debug signing fingerprints for Firebase Phone Auth`; copy both values from the successful run's logs into Firebase Project settings > Your apps. Add the release signing fingerprints separately before release.
 4. In Authentication > Sign-in method, enable **Phone**.
 5. In Authentication settings, configure the SMS region policy for the countries where
    the app will be used. SMS delivery and verification quotas/costs are controlled by
