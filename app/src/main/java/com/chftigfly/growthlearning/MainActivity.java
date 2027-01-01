@@ -161,13 +161,13 @@ public class MainActivity extends ComponentActivity {
     }
 
     private void startSpeech(boolean practice) {
+        stopSpeech();
         practiceMode = practice;
         if (!hasMicPermission()) { requestMicPermission(); updateStatus("请允许麦克风权限后再次点击。"); return; }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             updateStatus("此手机没有可用的系统语音识别服务。可先使用下方文字输入；华为设备需安装或启用兼容的语音识别服务。");
             return;
         }
-        stopSpeech();
         try {
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
             speechRecognizer.setRecognitionListener(new RecognitionListener() {
